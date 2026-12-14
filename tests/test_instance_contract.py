@@ -221,12 +221,6 @@ def test_cve_profile_deployment_config_declares_selected_model():
     assert config["model"] in models
 
 
-def test_dev_bot_submodule_tracks_canonical_rehor_remote():
-    modules = (REPO_ROOT / ".gitmodules").read_text()
-    assert "https://github.com/OpenShift-Fleet/rehor.git" in modules
-    assert "platform-frontend-ai-dev" not in modules
-
-
 def test_yaml_json_and_shell_files_are_well_formed():
     for path in (REPO_ROOT / "deploy").glob("*.yaml"):
         yaml.safe_load(path.read_text())

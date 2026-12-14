@@ -1,6 +1,6 @@
 # stolos-bot-instance
 
-Shared runner image and instance definitions for Stolostron agents. This repository is the runner build context; `dev-bot/` is the framework submodule (canonical upstream: [OpenShift-Fleet/rehor](https://github.com/OpenShift-Fleet/rehor)), and `instance/` contains agent profiles.
+Shared runner image and instance definitions for Stolostron agents. This repository is the runner build context; `dev-bot/` is the framework submodule, and `instance/` contains agent profiles.
 
 The CVE profile is **dispatcher-managed**: the Rehor agent dispatcher discovers the profile from this repository, runs its registered TypeScript preflights, and launches a per-run OpenShell sandbox only when work is actionable. No per-profile Deployment, SandboxTemplate, or KEDA scaler is created for it.
 
