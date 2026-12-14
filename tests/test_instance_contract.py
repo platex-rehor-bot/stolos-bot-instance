@@ -149,6 +149,84 @@ def test_root_setup_runs_profile_hooks_from_selected_build_context(tmp_path):
     assert "Runner image setup complete" in result.stdout
 
 
+def test_cve_profile_satisfies_dispatcher_managed_contract():
+    config_path = REPO_ROOT / "instance/cve-config/agent/instance.yaml"
+    config = yaml.safe_load(config_path.read_text())
+
+    # Runtime/provider/model selection must stay supported.
+    assert config["runtime"] == "opencode"
+    assert config["provider"] == "rehor-openai"
+    assert config["model"] == "gpt-6.1-sol"
+
+    # Validated envs list: real presets only.
+    assert config["envs"] == ["go", "python", "container-scan", "node"]
+
+    # Explicit runner image reference for dispatcher-launched sandboxes.
+    image = config["image"]
+    assert image["repository"] == "quay.io/redhat-services-prod/crt-redhat-acm-tenant/stolos-bot-instance-public"
+    assert image["tag"]
+
+    # Registered preflight ids only, with literal parameters.
+    registered = {
+        "gh-pr-status",
+        "gl-mr-status",
+        "jira-sprint",
+        "jira-kanban",
+        "jira-triage",
+        "onboarding",
+    }
+    preflights = config["preflights"]
+    ids = [entry if isinstance(entry, str) else entry["id"] for entry in preflights]
+    assert set(ids) <= registered
+    assert ids == ["gh-pr-status", "gl-mr-status", "jira-sprint"]
+    jira_sprint = preflights[-1]
+    assert jira_sprint["id"] == "jira-sprint"
+    assert jira_sprint["with"]["label"] == "stolostron-cve-bot"
+    assert jira_sprint["with"]["include_backlog"] is True
+
+    # Non-secret BOT_* env category with stable identity values.
+    env = config["env"]
+    assert all(re.fullmatch(r"BOT_[A-Z0-9_]+", name) for name in env)
+    assert "BOT_MEMORY_URL" not in env
+    assert env["BOT_INSTANCE_ID"] == "cve-bot-instance"
+    assert env["BOT_EXECUTION_ENGINE"] == "coordinator"
+    assert env["BOT_CONFIG_PATH"] == "instance/cve-config"
+    assert env["BOT_LABEL"] == "stolostron-cve-bot"
+    assert env["BOT_INCLUDE_BACKLOG"] == "true"
+
+    # No sandbox secret references: Slack notifications are intentionally
+    # omitted for this instance, so sandbox.env must not exist.
+    assert "env" not in config.get("sandbox", {})
+
+    # KEDA-style cron dispatch window.
+    assert config["schedule"]["triggers"] == [
+        {"timezone": "America/New_York", "start": "0 9 * * 1-5", "end": "0 17 * * 1-5"}
+    ]
+
+
+def test_cve_profile_deployment_config_declares_selected_model():
+    deployment = json.loads((REPO_ROOT / "instance/cve-config/opencode-deployment.json").read_text())
+    assert deployment["packages"] == []
+    provider = deployment["providers"][0]
+    assert provider["id"] == "rehor-openai"
+    assert provider["package"] == "@opencode/ai/providers/openai/responses"
+    assert provider["settings"] == {
+        "baseURL": "{env:REHOR_MODEL_PROXY_URL}",
+        "apiKey": "{env:REHOR_MODEL_PROXY_TOKEN}",
+    }
+    models = provider["models"]
+    assert "gpt-6.1-sol" in models
+    assert models["gpt-6.1-sol"]["capabilities"]["reasoning"]["supported"] is True
+    config = yaml.safe_load((REPO_ROOT / "instance/cve-config/agent/instance.yaml").read_text())
+    assert config["model"] in models
+
+
+def test_dev_bot_submodule_tracks_canonical_rehor_remote():
+    modules = (REPO_ROOT / ".gitmodules").read_text()
+    assert "https://github.com/OpenShift-Fleet/rehor.git" in modules
+    assert "platform-frontend-ai-dev" not in modules
+
+
 def test_yaml_json_and_shell_files_are_well_formed():
     for path in (REPO_ROOT / "deploy").glob("*.yaml"):
         yaml.safe_load(path.read_text())
