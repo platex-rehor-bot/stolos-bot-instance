@@ -27,6 +27,7 @@ The included profile is `instance/cve-config/agent/`. It processes Jira CVE tick
 | `agent/AGENTS.md` | Native OpenCode instance guidance loaded alongside core/workflow instructions. |
 | `agent/mcp.json` | Jira MCP endpoint reference; shared memory and other servers come from the runner. |
 | `agent/project-repos.json` | Repositories the bot may work on. |
+| `agent/.opencode/agents/*.md` | Native OpenCode subagents mirroring the persona roles: backend, config, tooling. |
 | `opencode-deployment.json` | Deployment-owned OpenCode provider declaration (Responses route, Sol/Luna/Terra models, approved external directories). |
 
 Profile facts (authoritative source: `agent/instance.yaml`):

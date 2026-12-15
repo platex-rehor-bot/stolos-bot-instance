@@ -221,6 +221,27 @@ def test_cve_profile_deployment_config_declares_selected_model():
     assert config["model"] in models
 
 
+def test_cve_profile_declares_native_persona_subagents():
+    agents_dir = REPO_ROOT / "instance/cve-config/agent/.opencode/agents"
+    names = sorted(path.name for path in agents_dir.glob("*.md"))
+    assert names == ["backend.md", "config.md", "tooling.md"]
+
+    deployment = json.loads((REPO_ROOT / "instance/cve-config/opencode-deployment.json").read_text())
+    models = deployment["providers"][0]["models"]
+    allowed = {"rehor-openai/gpt-6.1-sol", "rehor-openai/gpt-6-luna", "rehor-openai/gpt-6.1-terra"}
+
+    for path in sorted(agents_dir.glob("*.md")):
+        lines = path.read_text().splitlines()
+        assert lines[0] == "---", f"{path.name}: missing frontmatter"
+        end = lines.index("---", 1)
+        frontmatter = yaml.safe_load("\n".join(lines[1:end]))
+        assert frontmatter["description"], f"{path.name}: missing description"
+        assert frontmatter["mode"] == "subagent", f"{path.name}: mode must be subagent"
+        model = frontmatter["model"]
+        assert model in allowed, f"{path.name}: undeclared model {model}"
+        assert model.split("/", 1)[1] in models, f"{path.name}: {model} missing from deployment"
+
+
 def test_yaml_json_and_shell_files_are_well_formed():
     for path in (REPO_ROOT / "deploy").glob("*.yaml"):
         yaml.safe_load(path.read_text())
