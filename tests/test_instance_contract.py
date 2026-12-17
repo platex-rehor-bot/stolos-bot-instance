@@ -135,6 +135,28 @@ def test_root_setup_runs_profile_hooks_from_selected_build_context(tmp_path):
     assert "Runner image setup complete" in result.stdout
 
 
+def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
+    templates = sorted((REPO_ROOT / ".tekton").glob("stolos-bot-instance-public-*.yaml"))
+    assert len(templates) == 2
+
+    for path in templates:
+        pipeline_run = yaml.safe_load(path.read_text())
+        params = {item["name"]: item["value"] for item in pipeline_run["spec"]["params"]}
+        assert params["hermetic"] == "true", path
+        assert params["build-source-image"] == "true", path
+
+        prefetch = json.loads(params["prefetch-input"])
+        pip = next(item for item in prefetch if item["type"] == "pip")
+        assert "requirements-python-tools.txt" in pip["requirements_files"], path
+        assert {item["type"] for item in prefetch} >= {"gomod", "pip", "npm", "generic", "rpm"}
+
+        source_task = next(
+            item for item in pipeline_run["spec"]["pipelineSpec"]["tasks"] if item["name"] == "build-source-image"
+        )
+        source_task_name = next(item["value"] for item in source_task["taskRef"]["params"] if item["name"] == "name")
+        assert source_task_name == "source-build-oci-ta", path
+
+
 def test_yaml_json_and_shell_files_are_well_formed():
     for path in (REPO_ROOT / "deploy").glob("*.yaml"):
         yaml.safe_load(path.read_text())
