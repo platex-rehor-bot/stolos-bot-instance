@@ -146,8 +146,28 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
         assert params["build-source-image"] == "true", path
 
         prefetch = json.loads(params["prefetch-input"])
-        pip = next(item for item in prefetch if item["type"] == "pip")
-        assert "requirements-python-tools.txt" in pip["requirements_files"], path
+        pip = [item for item in prefetch if item["type"] == "pip"]
+        assert len(pip) == 2, path
+        pip_by_path = {item["path"]: item for item in pip}
+        assert pip_by_path == {
+            "dev-bot": {
+                "type": "pip",
+                "path": "dev-bot",
+                "requirements_files": ["requirements.txt", "requirements-tools.txt"],
+                "requirements_build_files": ["requirements-build.txt"],
+                "binary": {"arch": "x86_64,aarch64"},
+            },
+            "dev-bot/presets/envs/python": {
+                "type": "pip",
+                "path": "dev-bot/presets/envs/python",
+                "requirements_files": ["requirements-python-tools.txt"],
+                "requirements_build_files": [],
+                "binary": {
+                    "packages": "pip,ruff,mypy,ast-serialize,librt,mypy-extensions,pathspec,typing-extensions",
+                    "arch": "x86_64,aarch64",
+                },
+            },
+        }, path
         assert {item["type"] for item in prefetch} >= {"gomod", "pip", "npm", "generic", "rpm"}
 
         source_task = next(
