@@ -150,7 +150,7 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
         pip = [item for item in prefetch if item["type"] == "pip"]
         assert len(pip) == 3, path
         pip_by_path = {item["path"]: item for item in pip}
-        assert pip_by_path == {
+        expected_pip = {
             "dev-bot": {
                 "type": "pip",
                 "path": "dev-bot",
@@ -169,7 +169,12 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
                 "requirements_files": ["requirements-cve-tools.txt"],
                 "requirements_build_files": ["requirements-cve-tools-build.txt"],
             },
-        }, path
+        }
+        if path.name.endswith("-pull-request.yaml"):
+            scanner = expected_pip["instance/cve-config"]
+            scanner["requirements_files"].append("requirements-lightwell-probe.txt")
+            scanner["binary"] = {"packages": "uv", "arch": "x86_64,aarch64"}
+        assert pip_by_path == expected_pip, path
         gomod = {item["path"] for item in prefetch if item["type"] == "gomod"}
         assert gomod == {
             "dev-bot/proxy/executor",
