@@ -9,6 +9,7 @@ reasoning configuration instead of failing).
 
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -147,7 +148,7 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
 
         prefetch = json.loads(params["prefetch-input"])
         pip = [item for item in prefetch if item["type"] == "pip"]
-        assert len(pip) == 2, path
+        assert len(pip) == 3, path
         pip_by_path = {item["path"]: item for item in pip}
         assert pip_by_path == {
             "dev-bot": {
@@ -167,7 +168,23 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
                     "arch": "x86_64,aarch64",
                 },
             },
+            "instance/cve-config": {
+                "type": "pip",
+                "path": "instance/cve-config",
+                "requirements_files": ["requirements-cve-tools.txt"],
+                "requirements_build_files": [],
+                "binary": {
+                    "packages": "boolean-py,cachecontrol,certifi,charset-normalizer,cyclonedx-python-lib,"
+                    "defusedxml,filelock,idna,license-expression,markdown-it-py,mdurl,msgpack,"
+                    "packageurl-python,packaging,pip,pip-api,pip-audit,pip-requirements-parser,"
+                    "platformdirs,py-serializable,pygments,pyparsing,requests,rich,sortedcontainers,"
+                    "tomli,tomli-w,typing-extensions,urllib3",
+                    "arch": "x86_64,aarch64",
+                },
+            },
         }, path
+        gomod = {item["path"] for item in prefetch if item["type"] == "gomod"}
+        assert gomod == {"dev-bot/proxy/executor", "instance/cve-config/govulncheck"}, path
         assert {item["type"] for item in prefetch} >= {"gomod", "pip", "npm", "generic", "rpm"}
 
         source_task = next(
@@ -175,6 +192,48 @@ def test_konflux_pipeline_runs_enable_hermetic_source_image_builds():
         )
         source_task_name = next(item["value"] for item in source_task["taskRef"]["params"] if item["name"] == "name")
         assert source_task_name == "source-build-oci-ta", path
+
+
+CVE_DIR = REPO_ROOT / "instance/cve-config"
+
+
+def test_cve_scanner_pins_and_prefetch_filters_are_consistent():
+    # pip-audit lockfile: exact pins, every package hash-verified.
+    lock = (CVE_DIR / "requirements-cve-tools.txt").read_text().replace("\\\n", " ")
+    pins = {}
+    for line in lock.splitlines():
+        if line.strip() and not line.lstrip().startswith("#"):
+            name, version, hashes = re.match(r"([A-Za-z0-9._-]+)==(\S+)\s+(.*)", line).groups()
+            assert "--hash=sha256:" in hashes, f"{name} is not hash-pinned"
+            pins[name] = version
+    assert pins["pip-audit"] == "2.10.1"
+    assert "pip-audit==2.10.1" in (CVE_DIR / "requirements-cve-tools.in").read_text()
+
+    # govulncheck module pin: exact version, no toolchain download, and the
+    # image's goenv default Go must satisfy the module's go directive.
+    go_mod = (CVE_DIR / "govulncheck/go.mod").read_text()
+    assert "golang.org/x/vuln v1.1.4" in go_mod
+    assert "toolchain" not in go_mod, "a toolchain directive would force a download in hermetic builds"
+    go_directive = re.search(r"^go (\S+)", go_mod, re.M).group(1)
+    image_go = re.search(r'ARG GOVERSIONS="(\S+)', (FRAMEWORK_ROOT / "Dockerfile.runner").read_text()).group(1)
+    assert tuple(map(int, go_directive.split("."))) <= tuple(map(int, image_go.split(".")))
+    assert "golang.org/x/vuln v1.1.4 h1:" in (CVE_DIR / "govulncheck/go.sum").read_text()
+    assert '_ "golang.org/x/vuln/cmd/govulncheck"' in (CVE_DIR / "govulncheck/tools.go").read_text()
+
+    # The pip prefetch entry's wheels-only filter must cover exactly the
+    # lockfile closure (the gomod entry is asserted in the pipeline test above).
+    for path in sorted((REPO_ROOT / ".tekton").glob("stolos-bot-instance-public-*.yaml")):
+        params = {item["name"]: item["value"] for item in yaml.safe_load(path.read_text())["spec"]["params"]}
+        cve_pip = next(item for item in json.loads(params["prefetch-input"]) if item.get("path") == "instance/cve-config")
+        assert set(cve_pip["binary"]["packages"].split(",")) == set(pins), path
+
+
+def test_cve_profile_hook_installs_scanners_from_pinned_sources():
+    hook = (CVE_DIR / "setup.sh").read_text()
+    assert '[ -f /cachi2/cachi2.env ]; then . /cachi2/cachi2.env; fi' in hook
+    assert '--require-hashes --no-deps -r "$script_dir/requirements-cve-tools.txt"' in hook
+    assert 'GOTOOLCHAIN=local go build -C "$script_dir/govulncheck"' in hook
+    assert "govulncheck -version" in hook and "pip-audit --version" in hook
 
 
 def test_yaml_json_and_shell_files_are_well_formed():
